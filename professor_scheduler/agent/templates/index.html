@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Professor Schedule Assistant</title>
+  <style>
+    :root { color-scheme: light; --ink:#172033; --muted:#65718a; --line:#dce2ec; --accent:#3457d5; --panel:#fff; --bg:#f3f5fa; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif; color:var(--ink); background:var(--bg); }
+    .shell { max-width:900px; margin:0 auto; min-height:100vh; padding:28px 18px; display:flex; flex-direction:column; }
+    header { padding:12px 4px 22px; }
+    h1 { margin:0 0 7px; font-size:clamp(24px,4vw,34px); letter-spacing:-.03em; }
+    .sub { color:var(--muted); line-height:1.5; }
+    .status { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); margin-top:12px; }
+    .dot { width:8px;height:8px;border-radius:50%;background:#9aa4b5; }
+    .chat { background:var(--panel); border:1px solid var(--line); border-radius:18px; flex:1; min-height:440px; padding:20px; box-shadow:0 8px 30px #1720330a; display:flex; flex-direction:column; }
+    #messages { display:flex; flex-direction:column; gap:15px; flex:1; }
+    .msg { max-width:88%; padding:13px 15px; border-radius:14px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .assistant { align-self:flex-start; background:#f0f3fa; }
+    .user { align-self:flex-end; background:var(--accent); color:white; }
+    .records { font-size:12px; color:var(--muted); margin-top:8px; }
+    form { display:flex; gap:10px; margin-top:20px; }
+    input { flex:1; min-width:0; border:1px solid var(--line); border-radius:12px; padding:14px 15px; font:inherit; outline:none; }
+    input:focus { border-color:var(--accent); box-shadow:0 0 0 3px #3457d51a; }
+    button { border:0; border-radius:12px; padding:0 22px; background:var(--accent); color:white; font:600 15px inherit; cursor:pointer; }
+    button:disabled { opacity:.55; cursor:wait; }
+    .examples { display:flex; flex-wrap:wrap; gap:8px; margin-top:15px; }
+    .examples button { background:#edf0fa; color:#34415e; padding:8px 11px; font-size:12px; font-weight:500; }
+    footer { color:var(--muted); font-size:12px; line-height:1.5; padding:15px 4px 0; }
+    @media(max-width:560px) { .shell{padding:16px 10px}.chat{padding:13px;min-height:70vh}.msg{max-width:96%}form{gap:7px}button{padding:0 15px} }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <h1>Professor Schedule Assistant</h1>
+    <div class="sub">Ask questions about the imported course schedule. Answers are based on the CSV records stored in your local Neo4j database.</div>
+    <div class="status"><span class="dot" id="statusDot"></span><span id="statusText">Checking database connection…</span></div>
+  </header>
+  <main class="chat">
+    <div id="messages">
+      <div class="msg assistant">Hello! I can help you look up course sections, instructors, class days and times, rooms, and enrollment information.</div>
+    </div>
+    <form id="chatForm">
+      <input id="question" autocomplete="off" placeholder="Ask about a course, instructor, day, or room…" required>
+      <button id="send" type="submit">Send</button>
+    </form>
+    <div class="examples">
+      <button type="button" data-q="When does CTEC 350.170 meet?">Course meeting time</button>
+      <button type="button" data-q="List all instructors">Instructors</button>
+      <button type="button" data-q="Which courses meet on Monday?">Monday schedule</button>
+      <button type="button" data-q="What courses are in room 108?">Room 108</button>
+      <button type="button" data-q="Give me an enrollment summary">Enrollment summary</button>
+    </div>
+  </main>
+  <footer>Local project: FastAPI + Neo4j + Ollama. The supplied CSV does not contain faculty office hours or office locations, so the assistant cannot answer those questions.</footer>
+</div>
+<script>
+const messages = document.getElementById('messages');
+const form = document.getElementById('chatForm');
+const input = document.getElementById('question');
+const send = document.getElementById('send');
+
+function addMessage(text, who, records=[]) {
+  const wrap = document.createElement('div');
+  wrap.className = 'msg ' + who;
+  wrap.textContent = text;
+  messages.appendChild(wrap);
+  if (records && records.length) {
+    const detail = document.createElement('div');
+    detail.className = 'records';
+    detail.textContent = `${records.length} matching record(s) retrieved from Neo4j.`;
+    messages.appendChild(detail);
+  }
+  messages.scrollTop = messages.scrollHeight;
+  wrap.scrollIntoView({behavior:'smooth', block:'end'});
+}
+async function checkHealth() {
+  const dot = document.getElementById('statusDot');
+  const label = document.getElementById('statusText');
+  try {
+    const r = await fetch('/api/health');
+    const data = await r.json();
+    dot.style.background = data.status === 'ok' ? '#19a66a' : '#d18a22';
+    label.textContent = data.status === 'ok' ? 'Neo4j connected' : 'Neo4j connection needs attention';
+  } catch {
+    dot.style.background = '#d14d4d';
+    label.textContent = 'Could not reach the local API';
+  }
+}
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const question = input.value.trim();
+  if (!question) return;
+  addMessage(question, 'user');
+  input.value = '';
+  send.disabled = true; send.textContent = '…';
+  try {
+    const response = await fetch('/api/chat', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({message:question})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Request failed');
+    addMessage(data.answer || 'No answer returned.', 'assistant', data.records || []);
+  } catch (err) {
+    addMessage('I could not complete the request: ' + err.message, 'assistant');
+  } finally {
+    send.disabled = false; send.textContent = 'Send'; input.focus();
+  }
+});
+document.querySelectorAll('[data-q]').forEach(button => {
+  button.addEventListener('click', () => { input.value = button.dataset.q; form.requestSubmit(); });
+});
+checkHealth();
+</script>
+</body>
+</html>
